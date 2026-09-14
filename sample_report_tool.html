@@ -170,8 +170,8 @@
     <h2>スプレッドシートへ書き込み</h2>
     <div class="row">
       <div>
-        <label for="targetMonth">対象月（シートの見出しと同じ表記）</label>
-        <input type="text" id="targetMonth" placeholder="例: 2026年9月">
+        <label for="targetMonth">対象月</label>
+        <input type="month" id="targetMonth">
       </div>
       <div>
         <label for="webAppUrl">Apps Script Web AppのURL</label>
@@ -410,10 +410,12 @@ document.getElementById('sendBtn').addEventListener('click', async () => {
   sendStatus.classList.remove('error');
 
   if (!lastResult) { sendStatus.textContent = '先に集計を実行してください。'; sendStatus.classList.add('error'); return; }
-  const month = document.getElementById('targetMonth').value.trim();
+  const monthRaw = document.getElementById('targetMonth').value; // "2026-09" 形式
+  if (!monthRaw) { sendStatus.textContent = '対象月を選択してください。'; sendStatus.classList.add('error'); return; }
+  const [yy, mm] = monthRaw.split('-');
+  const month = `${yy}年${parseInt(mm, 10)}月`; // シート表記「2026年9月」に変換
   const url = document.getElementById('webAppUrl').value.trim();
   const passphrase = document.getElementById('passphrase').value.trim();
-  if (!month) { sendStatus.textContent = '対象月を入力してください（例: 2026年9月）。'; sendStatus.classList.add('error'); return; }
   if (!url) { sendStatus.textContent = 'Web AppのURLを入力してください。'; sendStatus.classList.add('error'); return; }
   if (!passphrase) { sendStatus.textContent = '合言葉を入力してください。'; sendStatus.classList.add('error'); return; }
 
