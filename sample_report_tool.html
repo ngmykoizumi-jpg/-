@@ -157,9 +157,8 @@
     <div class="note">
       <strong>集計ロジックの前提</strong><br>
       ・サンプル数＝商品行の総数<br>
-      ・採用数／不採用数は、「評価都合／採用数」列に数値が入っている注文（＝評価確定済み）を対象に、注文内の商品行数から採用数を差し引いて不採用数を算出<br>
-      ・「評価都合／採用数」が空欄の注文のうち、評価結果欄に「未回収」の文言があるもの、または評価結果欄自体が完全に空欄のものをアンケート未回収、それ以外(具体的なコメントはあるが最終決定が未入力)を検討中として分類（テキスト判定のため、誤検知の可能性あり。要目視確認）<br>
-      ・依頼者・採用者は Bカート会員ID 単位でカウント（同一注文内の複数商品は1人として集計）<br>
+      ・採用数／不採用数／検討中／アンケート未回収は、「サンプル評価結果」列（J列）内に書かれている【採用】【不採用】【検討中】【未回収】の各タグの出現回数を、注文番号ごとに1回だけ数えて（同一注文内の複数商品行は同じ文章が重複して入っているため）集計<br>
+      ・依頼者・採用者は Bカート会員ID 単位でカウント（同一注文内の複数商品は1人として集計）。採用社の判定は、その注文の評価結果に【採用】が1回でもあれば採用社とみなす（【検討中】は含めない）<br>
       ・新規／既存は、入力したしきい値以上のBカート会員IDを新規会員として判定<br>
       ・サンプル採用率＝採用社数 ÷ サンプル依頼社数<br>
       ・新規サンプル発注率＝サンプル新規社数 ÷ 新規会員数(2ヵ月合計・入力値)
@@ -259,7 +258,8 @@ document.getElementById('runBtn').addEventListener('click', async () => {
 
     if (records.length === 0) throw new Error('CSVからデータを読み取れませんでした。列名を確認してください。');
 
-    // 受注番号ごとにグループ化
+    // 受注番号ごとにグループ化（同一注文内はサンプル評価結果の文章が複数行に重複して
+    // 入っているため、タグのカウントには最初の行のテキストだけを使う）
     const orders = {};
     records.forEach(rec => {
       const orderId = rec['受注番号'];
@@ -268,29 +268,32 @@ document.getElementById('runBtn').addEventListener('click', async () => {
         orders[orderId] = {
           memberId: rec['Bカート会員ID'],
           rows: [],
-          adoptedRaw: rec['評価都合／採用数'],
-          evalText: ''
+          evalText: rec['サンプル評価結果'] || ''
         };
       }
       orders[orderId].rows.push(rec);
-      if (rec['サンプル評価結果']) {
-        orders[orderId].evalText += rec['サンプル評価結果'] + '\n';
-      }
     });
 
     const orderList = Object.values(orders);
 
+    function countTag(text, tag) {
+      if (!text) return 0;
+      let count = 0;
+      let pos = 0;
+      while ((pos = text.indexOf(tag, pos)) !== -1) { count++; pos += tag.length; }
+      return count;
+    }
+
     let sampleCount = records.length;
-    let adoptedTotal = 0;
-    let rejectedTotal = 0;
-    let pendingCount = 0;      // 検討中(商品行数)
-    let uncollectedCount = 0;  // アンケート未回収(商品行数)
+    let adoptedTotal = 0;      // 【採用】タグの件数
+    let rejectedTotal = 0;     // 【不採用】タグの件数
+    let pendingCount = 0;      // 【検討中】タグの件数
+    let uncollectedCount = 0;  // 【未回収】タグの件数
 
     const memberSeen = {};      // 依頼者(会員ID)ごとの新規/既存
     const memberAdopted = {};   // 採用者(会員ID)ごとに採用有無
 
     orderList.forEach(o => {
-      const rowCount = o.rows.length;
       const memberId = o.memberId;
       const isNew = memberId && parseInt(memberId, 10) >= threshold;
 
@@ -298,23 +301,21 @@ document.getElementById('runBtn').addEventListener('click', async () => {
         if (!(memberId in memberSeen)) memberSeen[memberId] = isNew;
       }
 
-      const adoptedStr = (o.adoptedRaw || '').trim();
-      const hasDecision = adoptedStr !== '' && !isNaN(parseInt(adoptedStr, 10));
+      const adoptedCount = countTag(o.evalText, '【採用】');
+      const rejectedCount = countTag(o.evalText, '【不採用】');
+      const pendingCountOrder = countTag(o.evalText, '【検討中】');
+      const uncollectedCountOrder = countTag(o.evalText, '【未回収】');
 
-      if (hasDecision) {
-        const adopted = parseInt(adoptedStr, 10);
-        adoptedTotal += adopted;
-        rejectedTotal += Math.max(rowCount - adopted, 0);
-        if (adopted > 0 && memberId) {
+      adoptedTotal += adoptedCount;
+      rejectedTotal += rejectedCount;
+      pendingCount += pendingCountOrder;
+      uncollectedCount += uncollectedCountOrder;
+
+      if (memberId) {
+        if (adoptedCount > 0) {
           memberAdopted[memberId] = true;
-        } else if (memberId && !(memberId in memberAdopted)) {
-          memberAdopted[memberId] = memberAdopted[memberId] || false;
-        }
-      } else {
-        if (o.evalText.includes('未回収') || o.evalText.trim() === '') {
-          uncollectedCount += rowCount;
-        } else {
-          pendingCount += rowCount;
+        } else if (!(memberId in memberAdopted)) {
+          memberAdopted[memberId] = false;
         }
       }
     });
